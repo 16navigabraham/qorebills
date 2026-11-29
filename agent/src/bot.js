@@ -3,6 +3,7 @@
 // key is funded by the main key, registers its own ML-DSA-87 key and keeps an EVM window
 // scoped to that user's account only, so one user's agent can never touch another's money.
 import { createAgent } from "./agent.js";
+import { FUNDED } from "./parse.js";
 
 const USER_GAS_TOPUP_UQOR = 1_000_000n; // 1 QOR
 const USER_GAS_MIN_UQOR = 300_000n; // top up below 0.3 QOR
@@ -25,6 +26,7 @@ export function createBot({
   notifyAdmin = async () => {},
   gasDispenser = null, // gas.js: top-ups bounded by QoreChain's native spending rules
   maxUsers = 50,
+  adminId = null, // the operator's Telegram id: told when the main key needs gas
   maxSetupsPerUser = 3,
   scheduleEveryMs = 30_000, // how often to look for recurring bills that are due
   log = console,
@@ -185,6 +187,19 @@ export function createBot({
       for (const pending of sessions.values()) pending.then((s) => s.keeper.stop(), () => {});
     },
     async handle(userId, text) {
+      // The operator answering “Sent” to a gas request: report the main key's new balance.
+      const plain = String(text || "").toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
+      if (adminId && String(userId) === String(adminId) && FUNDED.test(plain)) {
+        const uqor = await main.qore.balanceUqor();
+        const enough = uqor >= MAIN_GAS_MIN_UQOR;
+        const gas = enough
+          ? `Thanks! The agent's main key now holds ${Number(uqor) / 1e6} QOR for gas.`
+          : `The agent's main key holds ${Number(uqor) / 1e6} QOR, still under ${Number(MAIN_GAS_MIN_UQOR) / 1e6} QOR. If you just sent it, check again in a minute.`;
+        if (enough) lastAdminAsk = 0; // ask again promptly the next time it runs low
+        if (!users()[String(userId)]?.account) return { text: gas };
+        const own = await (await session(userId)).agent.handle(text);
+        return { ...own, text: `${gas}\n\n${own.text}` };
+      }
       return (await session(userId)).agent.handle(text);
     },
     async getRequest(id) {

@@ -39,6 +39,7 @@ for (const [i, name] of DEMO_BILLERS.entries()) {
   demoBillers.push({ name: `${name} (demo)`, address: evm });
 }
 log.info(`[qorebills] main key ${main.qore.address} (${main.qore.evmAddress})${created ? ", new master key created" : ""}`);
+log.info(`[qorebills] free-form messages: ${config.llm ? `${config.llm.provider} (${config.llm.model})` : "off, typed commands only"}`);
 
 // The gas dispenser: a key linked to the main key under a native QoreChain spending rule.
 // Index 999999 is far above the user key indexes (1, 2, …) and below the demo billers (1000000+).
@@ -54,6 +55,7 @@ const bot = createBot({
   store: createStateStore(config.stateFile),
   factoryAddress: config.factoryAddress,
   maxUsers: config.maxUsers,
+  adminId: config.adminTelegramId,
   gasDispenser,
   log,
   // Telegram private chats use the user's id as the chat id.
@@ -71,7 +73,7 @@ const bot = createBot({
       toBech32: (hex) => evmToQor(hex),
     },
     requestMinutes: config.approvalMinutes,
-    parseWithLlm: config.geminiApiKey ? createLlmParser({ apiKey: config.geminiApiKey, model: config.geminiModel }) : null,
+    parseWithLlm: config.llm ? createLlmParser(config.llm) : null,
     log,
   },
 });

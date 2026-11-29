@@ -95,7 +95,7 @@ Everything else is read from the chain when needed: limits, balances, billers, n
 
 ### Paying
 
-1. The message is parsed (deterministic parser first; Gemini for free-form text if configured).
+1. The message is parsed (deterministic parser first; Meta's Muse Spark or Gemini for free-form text if configured).
 2. The agent resolves the biller among the account's allowed billers and parses the amount in the token's decimals (refusing extra decimals). It then pre-checks token enabled, reference unused, max per payment, today's remaining cap and balance, so the user gets a clear answer without spending gas.
 3. Within the auto-pay limit: `pay(...)` from the user's key. Above it: a signature request (see below), then `payWithApproval(...)`.
 4. Every write is simulated first, so a refusal comes back as the contract's custom error and is explained in plain words.
@@ -174,7 +174,9 @@ flowchart LR
 | `FACTORY_ADDRESS` | required | `BillAgentFactory` |
 | `ADMIN_TELEGRAM_ID` | none | Told when the main key needs gas |
 | `MAX_USERS` | 50 | Accounts the hosted demo will create |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-3.1-flash-lite` | Free-form request parsing |
+| `META_API_KEY`, `META_MODEL` | none, `muse-spark-1.1` | Free-form request parsing (used first) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-3.1-flash-lite` | Free-form request parsing when there is no Meta key |
+| `LLM_PROVIDER` | automatic | Force `meta` or `gemini` |
 | `AGENT_KEY_FILE`, `STATE_FILE` | `data/agent.mnemonic`, `data/state.json` | Key and state files |
 | `QORE_EVM_RPC`, `QORE_REST`, `QORE_RPC` | testnet endpoints | QoreChain endpoints |
 | `EVM_CHAIN_ID`, `COSMOS_CHAIN_ID` | `9800`, `qorechain-diana` | Chains |
@@ -189,7 +191,7 @@ flowchart LR
 | `contracts/test/BillAgentFactory.test.js` | Exact setup text, creation by any submitter, changed or reused or expired or foreign setups, the deployer guard, size limits |
 | `agent/test/parse.test.js` | Commands, biller matching, default references, wallet signature parsing |
 | `agent/test/schedule.test.js` | Parsing schedules, next due times (weekdays, month ends, intervals), occurrence references |
-| `agent/test/llm.test.js` | What the agent does with Gemini's answer (stubbed): payments, recurring bills, refusing incomplete answers |
+| `agent/test/llm.test.js` | What the agent does with the model's answer (Meta and Gemini, stubbed): payments, recurring bills, refusing incomplete answers |
 | `agent/test/keeper.test.js` | Gas top-ups, registration, scoped windows, renewal |
 | `agent/test/e2e.test.js` | One user against a local Hardhat node: setup, payments, approvals, recurring bills (auto-paid, approval link, never twice, stop), every settings command, request replacement, revoke |
 | `agent/test/bot.e2e.test.js` | Two users: separate accounts and agent keys, separate payments, one user's wallet cannot approve the other's payment, user cap, restart |

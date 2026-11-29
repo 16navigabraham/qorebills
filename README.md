@@ -73,7 +73,7 @@ The result for the user: **"pay my electricity" just happens, and nothing big ha
 
 ### Product features
 
-- **Chat-first:** everything happens in a Telegram chat. Billers can be named loosely ("pay 15 to ibedc"), and the hosted bot uses Gemini, so you can also just say it: "pay my light bill, 15 dollars" or "send 0.5 QOR for rent every month on the 1st". Gemini only proposes a command; the same checks and the contract decide.
+- **Chat-first:** everything happens in a Telegram chat. Billers can be named loosely ("pay 15 to ibedc"), and the hosted bot reads plain language with Meta's Muse Spark (or Gemini), so you can also just say it: "settle my electricity bill, 0.2 QOR" or "send 0.5 QOR for rent every month on the 1st". The model only proposes a command; the same checks and the contract decide. Paid a biller already this month? The bot asks before paying a second bill, and pays it only after you reply "yes".
 - **One-signature onboarding:** a mobile setup page opens inside the QoreX app; you pick billers and limits and sign once. The agent pays the gas; you never need an EVM window or gas of your own.
 - **Auto-pay below your limit, approval above it:** small bills go through in seconds; bigger ones send you an "Approve in QoreX" button that shows exactly what you are signing.
 - **Recurring bills, paid on time:** "pay 0.5 QOR to electricity every month on the 1st" (or every week, every day at 08:00, every 10 minutes for a demo). The agent pays each one when it is due and tells you; one above your auto-pay limit sends you an approval link instead. Each occurrence has its own bill reference, so the contract pays it at most once.
@@ -175,7 +175,7 @@ flowchart LR
 
     subgraph Server["Oracle Cloud VM (Docker)"]
         BOT["Telegram bot<br/>telegram.js"]
-        AG["Agent per user<br/>agent.js, parse.js (+ Gemini)"]
+        AG["Agent per user<br/>agent.js, parse.js (+ Muse Spark or Gemini)"]
         WEB["Signing pages<br/>setup.html, approve.html"]
         KEEP["Keepers<br/>keeper.js"]
         KEYS[("Master key<br/>data/agent.mnemonic")]
@@ -233,7 +233,7 @@ Node.js 22 (ES modules), [viem](https://viem.sh) for EVM calls, [`@qorechain/sdk
 | [`bot.js`](agent/src/bot.js) | Multi-user orchestration: one session per Telegram user with their key, agent and keeper; gas top-ups from the main key; caps on accounts and setups |
 | [`agent.js`](agent/src/agent.js) | One user's conversation: pay, approve, settings, setup. Pre-checks the limits so the user gets a clear answer, and turns contract errors into sentences |
 | [`schedule.js`](agent/src/schedule.js) | Recurring bills: parses "every …", works out the next due time (UTC), and gives each occurrence its own bill reference |
-| [`parse.js`](agent/src/parse.js), [`llm.js`](agent/src/llm.js) | Deterministic command parser, and an optional Gemini parser for free-form requests. The model only **proposes** a command, which is validated like typed input and enforced again by the contract |
+| [`parse.js`](agent/src/parse.js), [`llm.js`](agent/src/llm.js) | Deterministic command parser, and an optional model parser (Meta's Muse Spark, or Gemini) for free-form requests. The model only **proposes** a command, which is validated like typed input and enforced again by the contract |
 | [`chain.js`](agent/src/chain.js) | Contract reads and writes with fixed gas limits, custom-error decoding, one transaction at a time per key |
 | [`qorechain.js`](agent/src/qorechain.js) | Master key file, PQC key registration with proof of possession, EVM windows, QOR transfers (hybrid Cosmos transactions) |
 | [`keeper.js`](agent/src/keeper.js) | Keeps each key funded, registered and inside a scoped window, and renews the window before it runs out |

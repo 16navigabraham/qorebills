@@ -12,6 +12,21 @@ function required(env, name) {
   return value;
 }
 
+/**
+ * The model that reads free-form messages: Meta's Muse Spark when META_API_KEY is set, else
+ * Gemini when GEMINI_API_KEY is set, else none (typed commands only). LLM_PROVIDER forces one.
+ */
+export function llmConfig(env = process.env) {
+  const keys = { meta: env.META_API_KEY?.trim(), gemini: env.GEMINI_API_KEY?.trim() };
+  const models = { meta: env.META_MODEL || "muse-spark-1.1", gemini: env.GEMINI_MODEL || "gemini-3.1-flash-lite" };
+  const forced = env.LLM_PROVIDER?.trim().toLowerCase();
+  if (forced && !(forced in keys)) throw new Error("LLM_PROVIDER must be meta or gemini.");
+  const provider = forced || (keys.meta ? "meta" : keys.gemini ? "gemini" : null);
+  if (!provider) return null;
+  if (!keys[provider]) throw new Error(`LLM_PROVIDER is ${provider} but ${provider === "meta" ? "META_API_KEY" : "GEMINI_API_KEY"} is empty.`);
+  return { provider, apiKey: keys[provider], model: models[provider] };
+}
+
 export function loadConfig(env = process.env) {
   const tokens = env.TOKENS ? JSON.parse(env.TOKENS) : DEFAULT_TOKENS;
   // Optional: the operator's Telegram id, told when the agent's main key needs gas.
@@ -32,8 +47,7 @@ export function loadConfig(env = process.env) {
     maxUsers: Number(env.MAX_USERS || 50),
     publicUrl: required(env, "PUBLIC_URL").replace(/\/+$/, ""),
     port: Number(env.PORT || 8787),
-    geminiApiKey: env.GEMINI_API_KEY?.trim() || null,
-    geminiModel: env.GEMINI_MODEL || "gemini-3.1-flash-lite",
+    llm: llmConfig(env),
     approvalMinutes: Number(env.APPROVAL_MINUTES || 30),
     tokens: tokens.map((t) => ({ ...t, address: getAddress(t.address) })),
   };
