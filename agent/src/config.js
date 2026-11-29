@@ -12,19 +12,10 @@ function required(env, name) {
   return value;
 }
 
-/**
- * The model that reads free-form messages: Meta's Muse Spark when META_API_KEY is set, else
- * Gemini when GEMINI_API_KEY is set, else none (typed commands only). LLM_PROVIDER forces one.
- */
+/** Meta's Muse Spark reads free-form messages when META_API_KEY is set; without it, typed commands only. */
 export function llmConfig(env = process.env) {
-  const keys = { meta: env.META_API_KEY?.trim(), gemini: env.GEMINI_API_KEY?.trim() };
-  const models = { meta: env.META_MODEL || "muse-spark-1.1", gemini: env.GEMINI_MODEL || "gemini-3.1-flash-lite" };
-  const forced = env.LLM_PROVIDER?.trim().toLowerCase();
-  if (forced && !(forced in keys)) throw new Error("LLM_PROVIDER must be meta or gemini.");
-  const provider = forced || (keys.meta ? "meta" : keys.gemini ? "gemini" : null);
-  if (!provider) return null;
-  if (!keys[provider]) throw new Error(`LLM_PROVIDER is ${provider} but ${provider === "meta" ? "META_API_KEY" : "GEMINI_API_KEY"} is empty.`);
-  return { provider, apiKey: keys[provider], model: models[provider] };
+  const apiKey = env.META_API_KEY?.trim();
+  return apiKey ? { apiKey, model: env.META_MODEL?.trim() || "muse-spark-1.1" } : null;
 }
 
 export function loadConfig(env = process.env) {

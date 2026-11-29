@@ -33,7 +33,7 @@ export const HELP = [
   "Small bills are paid instantly. Anything above your auto-pay limit waits for your approval.",
 ].join("\n");
 
-/** With Gemini on, people can just say what they want; the commands are the shortcut. */
+/** With a model on, people can just say what they want; the commands are the shortcut. */
 const PLAIN_LANGUAGE = [
   "Just tell me what to pay, in your own words:",
   "“settle my light bill, 0.5 QOR”",

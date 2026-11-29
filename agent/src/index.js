@@ -39,7 +39,7 @@ for (const [i, name] of DEMO_BILLERS.entries()) {
   demoBillers.push({ name, address: evm });
 }
 log.info(`[qorebills] main key ${main.qore.address} (${main.qore.evmAddress})${created ? ", new master key created" : ""}`);
-log.info(`[qorebills] free-form messages: ${config.llm ? `${config.llm.provider} (${config.llm.model})` : "off, typed commands only"}`);
+log.info(`[qorebills] free-form messages: ${config.llm ? `Meta ${config.llm.model}` : "off, typed commands only"}`);
 
 // The gas dispenser: a key linked to the main key under a native QoreChain spending rule.
 // Index 999999 is far above the user key indexes (1, 2, …) and below the starter billers (1000000+).

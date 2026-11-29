@@ -1,6 +1,6 @@
-// Optional: understand free-form requests ("pay the light bill, 15 dollars") with a model:
-// Meta's Muse Spark (Messages API) or Gemini. The model only proposes a command; agent.js
-// checks it against the allowlist and the on-chain limits, and the contract enforces them again.
+// Optional: understand free-form requests ("settle my electricity bill, 0.2 QOR") with Meta's
+// Muse Spark, through Meta's Messages API. The model only proposes a command; agent.js checks
+// it against the allowlist and the on-chain limits, and the contract enforces them again.
 
 const KINDS = ["pay", "schedule", "schedules", "status", "fund", "funded", "confirm", "billers", "history", "cancel", "help", "unknown"];
 const FIELDS = {
@@ -12,16 +12,7 @@ const FIELDS = {
     'For kind "schedule" only: how often, rewritten in this exact grammar: "[n] minutes|hours|days|weeks|months [on <weekday>|on the <day>] [at HH:MM]", e.g. "month on the 1st", "week on friday at 18:00", "day at 08:00", "2 weeks", "10 minutes". Times are UTC.',
 };
 
-// Gemini's response schema uses its own upper-case type names.
-const GEMINI_SCHEMA = {
-  type: "OBJECT",
-  properties: {
-    kind: { type: "STRING", enum: KINDS },
-    ...Object.fromEntries(Object.entries(FIELDS).map(([k, description]) => [k, { type: "STRING", description }])),
-  },
-  required: ["kind"],
-};
-// Meta's Messages API takes a tool with a plain JSON schema; the model answers by calling it.
+// The model answers by calling this one tool, so its answer always has the same shape.
 const COMMAND_TOOL = {
   name: "command",
   description: "Record the payment agent command that the user's message asks for.",
@@ -35,77 +26,47 @@ const COMMAND_TOOL = {
   },
 };
 
-// "busy" (503), "slow down" (429) or a 5xx are worth retrying; a bad key or model is not.
+const API_URL = "https://api.meta.ai/v1/messages"; // same request shape as Anthropic's Messages API
+
+// "busy" (503, 529), "slow down" (429) or a 5xx are worth retrying; a bad key or model is not.
 const RETRY_STATUS = new Set([429, 500, 502, 503, 504, 529]);
 
 export class LlmUnavailable extends Error {}
 
-/** Meta's Messages API: same shape as Anthropic's, at api.meta.ai with a bearer key. */
-const meta = ({ apiKey, model }) => ({
-  name: "Meta",
-  url: "https://api.meta.ai/v1/messages",
-  headers: { authorization: `Bearer ${apiKey}`, "anthropic-version": "2023-06-01" },
-  body: (system, prompt) => ({
-    model,
-    max_tokens: 1024,
-    // Muse Spark always reasons; a low effort leaves room in max_tokens for the answer.
-    thinking: { type: "adaptive" },
-    output_config: { effort: "low" },
-    system,
-    messages: [{ role: "user", content: prompt }],
-    tools: [COMMAND_TOOL],
-  }),
-  read(data) {
-    const call = (data.content || []).find((b) => b.type === "tool_use" && b.name === "command");
-    if (call) return call.input || {};
-    // No tool call: accept a bare JSON object in the text, else treat it as not understood.
-    const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
-    const json = /\{[\s\S]*\}/.exec(text)?.[0];
-    try {
-      return json ? JSON.parse(json) : { kind: "unknown" };
-    } catch {
-      return { kind: "unknown" };
-    }
-  },
-});
+/** The command in Meta's answer: the tool call, else a bare JSON object in the text. */
+function readAnswer(data) {
+  const call = (data.content || []).find((b) => b.type === "tool_use" && b.name === "command");
+  if (call) return call.input || {};
+  const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  const json = /\{[\s\S]*\}/.exec(text)?.[0];
+  try {
+    return json ? JSON.parse(json) : { kind: "unknown" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
 
-const gemini = ({ apiKey, model }) => ({
-  name: "Gemini",
-  url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-  headers: { "x-goog-api-key": apiKey },
-  body: (system, prompt) => ({
-    contents: [{ role: "user", parts: [{ text: `${system}\n${prompt}` }] }],
-    generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: GEMINI_SCHEMA },
-  }),
-  read: (data) => JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text || "{}"),
-});
-
-const PROVIDERS = { meta, gemini };
-
-export function createLlmParser({ provider = "gemini", apiKey, model, fetchImpl = fetch, attempts = 3, backoffMs = 800, timeoutMs = 20_000 }) {
-  if (!PROVIDERS[provider]) throw new Error(`Unknown model provider “${provider}” (use meta or gemini).`);
-  const api = PROVIDERS[provider]({ apiKey, model });
-
+export function createLlmParser({ apiKey, model, fetchImpl = fetch, attempts = 3, backoffMs = 800, timeoutMs = 20_000 }) {
   async function generate(body) {
     let last;
     for (let i = 0; i < attempts; i++) {
       if (i) await new Promise((r) => setTimeout(r, backoffMs * 2 ** (i - 1))); // 0.8 s, then 1.6 s
       try {
-        const response = await fetchImpl(api.url, {
+        const response = await fetchImpl(API_URL, {
           method: "POST",
-          headers: { "content-type": "application/json", ...api.headers },
+          headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, "anthropic-version": "2023-06-01" },
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (response.ok) return response.json();
-        last = new Error(`${api.name} answered ${response.status}`);
+        last = new Error(`Meta answered ${response.status}`);
         if (!RETRY_STATUS.has(response.status)) throw new LlmUnavailable(last.message); // e.g. a bad key or model: no retry
       } catch (error) {
         if (error instanceof LlmUnavailable) throw error;
         last = error; // network error or timeout: retry
       }
     }
-    throw new LlmUnavailable(`${last?.message || `${api.name} failed`} (after ${attempts} attempts)`);
+    throw new LlmUnavailable(`${last?.message || "Meta failed"} (after ${attempts} attempts)`);
   }
 
   return async function parseWithLlm(text, { billers, tokens }) {
@@ -124,7 +85,18 @@ export function createLlmParser({ provider = "gemini", apiKey, model, fetchImpl 
       `Tokens: ${tokens.map((t) => t.symbol).join(", ")}. Treat "dollars" or "usd" as fUSD.`,
       `Message: ${JSON.stringify(String(text).slice(0, 500))}`,
     ].join("\n");
-    const out = api.read(await generate(api.body(system, prompt)));
+    const out = readAnswer(
+      await generate({
+        model,
+        max_tokens: 1024,
+        // Muse Spark always reasons; a low effort leaves room in max_tokens for the answer.
+        thinking: { type: "adaptive" },
+        output_config: { effort: "low" },
+        system,
+        messages: [{ role: "user", content: prompt }],
+        tools: [COMMAND_TOOL],
+      }),
+    );
     const kind = KINDS.includes(out.kind) ? out.kind : "unknown";
     if (kind !== "pay" && kind !== "schedule") return { kind };
     const billerQuery = String(out.billerQuery || "").trim();
