@@ -173,7 +173,7 @@ test("pays a small bill on its own", async () => {
 });
 
 test("refuses what the limits forbid", async () => {
-  assert.match((await agent.handle("pay 5 fUSD to dstv")).text, /not on your allowlist/);
+  assert.match((await agent.handle("pay 5 fUSD to dstv")).text, /isn.t one of your billers/);
   assert.match((await agent.handle("pay 101 fUSD to water board")).text, /most I can pay at once \(100 fUSD\)/);
   assert.match((await agent.handle("pay 1.0000001 fUSD to water board")).text, /too many decimals/);
 });
@@ -184,6 +184,33 @@ test("shows status and billers", async () => {
   assert.match(status, /fUSD: balance 485 fUSD/);
   assert.match(status, /left today 135 fUSD of 150 fUSD/);
   assert.match((await agent.handle("billers")).text, /Water board/);
+});
+
+test("a second bill to the same biller this month needs a yes", async () => {
+  const offer = (await agent.handle("pay 15 fUSD to ibedc")).text;
+  assert.match(offer, /^You already paid IBEDC electricity this month \(bill “ibedc-electricity-\d{4}-\d{2}”\)\.\nIs this a new bill\? Reply “yes” and I'll pay 15 fUSD as bill “ibedc-electricity-\d{4}-\d{2}-2”\.$/);
+  assert.match((await agent.handle("yes")).text, /^Paid 15 fUSD to IBEDC electricity \(ref ibedc-electricity-\d{4}-\d{2}-2\)\.\ntx 0x[0-9a-f]{64}$/);
+  // Without an open offer, "pay another one" never pays by itself: it offers the next bill first.
+  assert.match((await agent.handle("pay another one")).text, /^Pay 15 fUSD to IBEDC electricity again, as bill “ibedc-electricity-\d{4}-\d{2}-3”\? Reply “yes” to confirm\.$/);
+  // Any other message withdraws the offer.
+  assert.match((await agent.handle("status")).text, /left today 120 fUSD of 150 fUSD/);
+  assert.match((await agent.handle("yes")).text, /^Pay 15 fUSD to IBEDC electricity again/);
+  assert.match((await agent.handle("billers")).text, /^I can pay/);
+  // A reference the owner typed is never changed.
+  const typed = `pay 15 fUSD to ibedc ref ibedc-electricity-${new Date().toISOString().slice(0, 7)}`;
+  assert.match((await agent.handle(typed)).text, /is already paid\. If this is a different bill, add its own reference/);
+});
+
+test("guides the owner when something is missing", async () => {
+  assert.match((await agent.handle("pay for school bill")).text, /^“school” isn't one of your billers yet\.\nI can pay: IBEDC electricity, Water board\.\nTo add one, send: add biller/);
+  assert.equal((await agent.handle("pay water board")).text, "How much should I pay Water board? Say it like: pay 15 fUSD to water board");
+  assert.equal(
+    (await agent.handle("pay 0.1 QOR to water board")).text,
+    "QOR isn't turned on for your account, so I can't pay in it.\nYou can pay in fUSD, e.g. “pay 15 fUSD to ibedc electricity”.\nTo turn QOR on, send: limits QOR 1 5 10",
+  );
+  assert.equal((await agent.handle("pay 15 naira to water board")).text, "I don't know the token “naira”. I can pay in QOR or fUSD.");
+  assert.equal((await agent.handle("Sent")).text, "Thanks! Your account now holds 5 QOR and 470 fUSD.\nTell me a bill to pay, like “pay 15 fUSD to ibedc electricity”.");
+  assert.match((await agent.handle("what is this")).text, /^I didn't catch that\. Tell me a bill to pay, like “pay 15 fUSD to ibedc electricity”/);
 });
 
 test("asks for a post-quantum approval above the auto-pay limit, then pays", async () => {
@@ -211,7 +238,7 @@ test("pays recurring bills when they are due", async () => {
   assert.match((await agent.handle("schedules")).text, /No recurring bills/);
   assert.match((await agent.handle("pay 5 fUSD to water every 2 minutes")).text, /shortest schedule is every 5 minutes/);
   assert.match((await agent.handle("pay 101 fUSD to water every week")).text, /most I can pay at once/);
-  assert.match((await agent.handle("pay 5 fUSD to dstv every day")).text, /not on your allowlist/);
+  assert.match((await agent.handle("pay 5 fUSD to dstv every day")).text, /isn.t one of your billers/);
 
   const small = (await agent.handle("pay 5 fUSD to water board every 10 minutes")).text;
   assert.match(small, /^Recurring bill #1: 5 fUSD to Water board, every 10 minutes\.\nFirst payment: /);
@@ -257,7 +284,7 @@ test("changes settings only with the owner's signature", async () => {
   await run(`add biller Campus hostel ${HOSTEL}`, /^QoreBills settings change\nallow biller: Campus hostel 0x3000/);
   assert.match((await agent.handle("billers")).text, /Campus hostel/);
   await run("remove biller water board", /remove biller: Water board/);
-  assert.match((await agent.handle("pay 1 fUSD to water board")).text, /not on your allowlist/);
+  assert.match((await agent.handle("pay 1 fUSD to water board")).text, /isn.t one of your billers/);
   await run("limits fUSD 5 50 200", /auto-pay up to: 5 tUSD\nmax per payment: 50 tUSD\ndaily cap: 200 tUSD/);
   assert.match((await agent.handle("pay 6 fUSD to hostel")).text, /above your auto-pay limit of 5 fUSD/);
   await run("pause", /pause all payments/);

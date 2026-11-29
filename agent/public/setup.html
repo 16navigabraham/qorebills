@@ -57,7 +57,7 @@
       <h2>Billers</h2>
       <div id="billers"></div>
       <button type="button" class="ghost" id="addBiller">+ Add biller</button>
-      <p class="hint">The agent can only ever pay these billers. The demo billers are test addresses run by QoreBills; choose "Other address…" for your own (0x… or qor1…).</p>
+      <p class="hint">The agent can only ever pay these billers. The listed billers are QoreChain testnet payees run by QoreBills; choose "Other address…" to add your own (0x… or qor1…).</p>
     </div>
 
     <div class="card" id="limits"></div>
@@ -172,7 +172,7 @@
 
   let demoBillers = [];
 
-  // One biller: pick a demo biller from the list, or choose "Other address…" to type one.
+  // One biller: pick a starter biller from the list, or choose "Other address…" to type one.
   function addBiller(preset = "") {
     const row = document.createElement("div");
     row.className = "biller";
@@ -298,7 +298,7 @@
     if (!["draft", "pending"].includes(request.status)) { $("form").hidden = true; return say(`This setup is ${request.status}. Send “setup” to the bot.`, "bad"); }
     demoBillers = request.demoBillers || [];
     renderLimits(request.tokens);
-    // Start with two demo billers so a first try needs no addresses at all.
+    // Start with two starter billers so a first try needs no addresses at all.
     if (demoBillers.length >= 2) { addBiller(0); addBiller(1); } else addBiller();
     validate();
     QoreXSign.guide();

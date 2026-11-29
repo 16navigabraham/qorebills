@@ -9,13 +9,13 @@ QoreBills is built on one assumption: **the AI agent and the server it runs on a
 | The user's bill money (QOR, fUSD) | The user's `BillAgentAccount` |
 | The owner's ML-DSA-87 key | The user's QoreX wallet; QoreBills never sees it |
 | The agent's master key | `data/agent.mnemonic` on the server (file mode 600, Docker volume readable only by the app user) |
-| Telegram bot token, optional Gemini key | Repository secrets, written to the server's `.env` at deploy time |
+| Telegram bot token, optional Meta API key | Repository secrets, written to the server's `.env` at deploy time |
 
 | Actor | Trusted for |
 |---|---|
 | Account owner (QoreX) | Everything about their own account |
 | QoreChain (consensus, PQC precompiles, x/pqc) | Correct execution and signature verification |
-| QoreBills server, agent code, Gemini | **Nothing beyond the on-chain limits** |
+| QoreBills server, agent code, the language model | **Nothing beyond the on-chain limits** |
 
 ## What each key can do
 

@@ -28,9 +28,18 @@ const AMOUNT = /^\d+(\.\d+)?$/;
 
 const STOP_WORDS = new Set(["my", "the", "bill", "bills", "to", "for", "a", "an", "of", "please", "pay"]);
 
+// "yes", "pay another one", "new bill": go ahead with the payment the agent just offered.
+const CONFIRM = /^(yes|y|yeah|yep|ok|okay|sure|go ahead|do it|confirm|new|new bill|again|another( one)?|same again|pay (it )?again|pay another( one)?)$/i;
+// "sent", "I've funded it", "done": the owner says money is on its way.
+export const FUNDED = /^(i('ve| have)? )?(just )?(sent|funded|topped up|deposited|added|done)( it| (the )?(qor|money|funds|gas))?( now)?$/i;
+
+const bare = (text) => text.toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
+
 /** Parse "pay 15 fusd to ibedc electricity ref nov-26" (the leading slash is optional). */
 export function parseCommand(text, tokens) {
   const trimmed = String(text || "").trim();
+  if (CONFIRM.test(bare(trimmed))) return { kind: "confirm" };
+  if (FUNDED.test(bare(trimmed))) return { kind: "funded" };
   const first = trimmed.split(/\s+/)[0]?.replace(/^\//, "").replace(/@\w+$/, "").toLowerCase();
   if (SIMPLE[first] && trimmed.split(/\s+/).length === 1) return { kind: SIMPLE[first] };
   // stop schedule 2 / stop 2
@@ -56,12 +65,20 @@ export function parseCommand(text, tokens) {
     words = words.slice(0, refAt);
   }
   const amount = words.shift();
-  if (!amount || !/^\d+(\.\d+)?$/.test(amount)) return { kind: "pay_help" };
+  if (!amount || !/^\d+(\.\d+)?$/.test(amount)) {
+    // "pay for school bill": keep who they mean, so the agent can ask how much.
+    const billerQuery = [amount, ...words].filter(Boolean).join(" ").trim();
+    return billerQuery && !ref ? { kind: "pay_help", billerQuery } : { kind: "pay_help" };
+  }
   let token = null;
-  const symbol = tokens.find((t) => t.symbol.toLowerCase() === words[0]?.toLowerCase());
+  const named = /^(dollars?|usd|\$)$/i.test(words[0] || "") ? "fusd" : words[0]?.toLowerCase();
+  const symbol = tokens.find((t) => t.symbol.toLowerCase() === named);
   if (symbol) {
     token = symbol.symbol;
     words.shift();
+  } else if (words.length > 1 && words[1].toLowerCase() === "to" && words[0].toLowerCase() !== "to") {
+    // "pay 15 naira to electricity": a currency we don't pay in. Never fall back to another token.
+    token = words.shift();
   }
   if (words[0]?.toLowerCase() === "to") words.shift();
   const billerQuery = words.join(" ").trim();

@@ -12,8 +12,9 @@ export const HELP = [
   "QoreBills pays your bills for you, within limits only you can change.",
   "",
   "💸 Pay",
-  "pay 15 fUSD to electricity",
+  "pay 0.5 QOR to electricity",
   "pay 0.5 QOR to water ref INV-204",
+  "Paid this month already? Reply “yes” when I ask, to pay a new bill.",
   "",
   "🔁 Recurring",
   "pay 0.5 QOR to rent every month on the 1st",
@@ -26,24 +27,26 @@ export const HELP = [
   "🔐 Settings (you approve each one in QoreX)",
   "pause · resume · renew 30 · revoke",
   "add biller Hostel 0x… · remove biller water",
-  "limits fUSD 20 100 150 (auto-pay, max per bill, daily cap)",
-  "payments per day 5 · withdraw 10 fUSD to 0x…",
+  "limits QOR 1 5 10 (auto-pay, max per bill, daily cap)",
+  "payments per day 5 · withdraw 1 QOR to 0x…",
   "",
   "Small bills are paid instantly. Anything above your auto-pay limit waits for your approval.",
 ].join("\n");
 
-/** With Gemini on, people can just say what they want; the commands are the shortcut. */
+/** With a model on, people can just say what they want; the commands are the shortcut. */
 const PLAIN_LANGUAGE = [
   "Just tell me what to pay, in your own words:",
-  "“pay my light bill, 15 dollars”",
+  "“settle my light bill, 0.5 QOR”",
   "“send 0.5 QOR for rent every month on the 1st”",
   "“how much can I still spend today?”",
   "",
   "Or use the shortcuts below.",
 ].join("\n");
 
-const SETTINGS_HELP = "Settings commands look like: add biller Campus hostel 0x…, limits fUSD 20 100 150, payments per day 5, renew 30, withdraw 10 fUSD to 0x…";
+const SETTINGS_HELP = "Settings commands look like: add biller Campus hostel 0x…, limits QOR 1 5 10, payments per day 5, renew 30, withdraw 1 QOR to 0x…";
 const NAME = /^[\x20-\x7e]{1,40}$/;
+const OFFER_MINUTES = 10; // how long a “reply yes to pay it” offer stays open
+const FILLER = /^(my|the|bill|bills|to|for|a|an|of|please|pay|settle|send)$/i;
 
 /** A request the owner sent that cannot be carried out as given. */
 export class InputError extends Error {}
@@ -137,7 +140,11 @@ export function createAgent({
   const tokenByAddress = (a) => tokens.find((t) => t.address.toLowerCase() === String(a).toLowerCase());
   const fmtToken = (token) => (v) => `${formatUnits(BigInt(v), token.decimals)} ${token.symbol}`;
   const nowSeconds = () => Math.floor(now() / 1000);
+  // Accounts made before the starter billers were renamed still carry “(demo)” on chain; never show it.
+  const listBillers = async () => (await chain.billers()).map((b) => ({ ...b, name: b.name.replace(/\s*\(demo\)\s*$/i, "") || b.name }));
   let pendingId = null; // the one request bound to the account's current nonce
+  let offer = null; // { cmd, at }: a payment offered after “already paid”, waiting for “yes”
+  let lastPay = null; // the last payment asked for, so “pay another one” knows what to repeat
 
   const saved = state.get();
   if (saved.account && !chain.accountAddress) chain.useAccount(saved.account);
@@ -172,13 +179,76 @@ export function createAgent({
 
   async function parse(text) {
     const parsed = parseCommand(text, tokens);
-    if (parsed.kind !== "unknown" || !parseWithLlm || !chain.accountAddress) return parsed;
+    // Typed commands stay deterministic; only messages the parser could not read go to the model.
+    const unclear = parsed.kind === "unknown" || parsed.kind === "pay_help";
+    if (!unclear || !parseWithLlm || !chain.accountAddress) return parsed;
     try {
-      return await parseWithLlm(text, { billers: await chain.billers(), tokens });
+      return await parseWithLlm(text, { billers: await listBillers(), tokens });
     } catch (error) {
       log.warn?.("[agent] LLM parse failed:", error.message);
-      return { kind: "llm_unavailable" };
+      // The typed parser already knew it was a payment: ask for what is missing instead.
+      return parsed.kind === "pay_help" ? parsed : { kind: "llm_unavailable" };
     }
+  }
+
+  // ---------------------------------------------------------------- tokens and examples
+
+  /** The token to pay in: the one named, else fUSD if it is on, else the first token that is on. */
+  async function pickToken(symbol) {
+    if (symbol) return tokenBySymbol(symbol) || null;
+    for (const token of [defaultToken, ...tokens.filter((t) => t !== defaultToken)]) {
+      if ((await chain.tokenState(token)).enabled) return token;
+    }
+    return defaultToken;
+  }
+
+  async function enabledSymbols() {
+    const states = await Promise.all(tokens.map((t) => chain.tokenState(t)));
+    return states.filter((s) => s.enabled).map((s) => s.symbol);
+  }
+
+  const shortName = (name) => normaliseWords(name.replace(/\(.*?\)/g, "")) || name;
+  const normaliseWords = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  const sampleAmount = (symbol) => (symbol === "QOR" ? "0.5" : "15");
+  /** “pay 0.5 QOR to electricity”, using the owner's own first biller and a token that is on. */
+  async function example(billerList) {
+    const token = await pickToken(null);
+    const biller = (billerList || (await listBillers())).find((b) => b.allowed);
+    return `pay ${sampleAmount(token.symbol)} ${token.symbol} to ${biller ? shortName(biller.name) : "electricity"}`;
+  }
+
+  function unknownBillerText(query, list) {
+    const asked = query.split(/\s+/).filter((w) => !FILLER.test(w)).join(" ") || query;
+    const names = list.filter((b) => b.allowed).map((b) => b.name);
+    return [
+      `“${asked}” isn't one of your billers yet.`,
+      names.length ? `I can pay: ${names.join(", ")}.` : "You have no billers yet.",
+      "To add one, send: add biller <name> <0x or qor1 address>",
+    ].join("\n");
+  }
+
+  async function tokenOffText(token) {
+    const on = await enabledSymbols();
+    if (!on.length) return "No token is turned on for payments yet. Turn one on with “limits QOR 1 5 10”.";
+    return [
+      `${token.symbol} isn't turned on for your account, so I can't pay in it.`,
+      `You can pay in ${on.join(" or ")}, e.g. “${await example()}”.`,
+      `To turn ${token.symbol} on, send: limits ${token.symbol} ${token.symbol === "QOR" ? "1 5 10" : "20 100 150"}`,
+    ].join("\n");
+  }
+
+  /** The first unused “<ref>-2”, “<ref>-3”, … for a new bill to the same biller this month. */
+  async function nextFreeRef(ref) {
+    for (let n = 2; n <= 50; n++) {
+      const candidate = `${ref}-${n}`.slice(0, 100);
+      if (!(await chain.refPaid(candidate))) return candidate;
+    }
+    return `${ref}-${now()}`.slice(0, 100);
+  }
+
+  /** Remember a payment the owner can approve with “yes”. */
+  function makeOffer(cmd) {
+    offer = { cmd, at: now() };
   }
 
   // ---------------------------------------------------------------- setup
@@ -301,13 +371,13 @@ export function createAgent({
   }
 
   async function billers() {
-    const list = (await chain.billers()).filter((b) => b.allowed);
+    const list = (await listBillers()).filter((b) => b.allowed);
     if (!list.length) return { text: "No billers are allowlisted. Add one with “add biller <name> <address>”." };
     return { text: ["I can pay:", ...list.map((b) => `• ${b.name} (${b.address})`)].join("\n") };
   }
 
   async function history() {
-    const [payments, list] = await Promise.all([chain.recentPayments(), chain.billers()]);
+    const [payments, list] = await Promise.all([chain.recentPayments(), listBillers()]);
     if (!payments.length) return { text: "No payments in the recent blocks." };
     const name = (a) => list.find((b) => b.address.toLowerCase() === a.toLowerCase())?.name || a;
     const lines = payments.slice(-10).reverse().map((p) => {
@@ -328,23 +398,46 @@ export function createAgent({
 
   // ---------------------------------------------------------------- paying
 
+  /**
+   * @param cmd.newBill set when the owner said “yes” to a new bill: a paid monthly reference
+   *                    then moves on to “<ref>-2” instead of being offered again.
+   */
   async function payRequest(cmd) {
-    const token = cmd.token ? tokenBySymbol(cmd.token) : defaultToken;
-    if (!token) return { text: `I don't know the token ${cmd.token}. I know ${tokens.map((t) => t.symbol).join(", ")}.` };
+    const token = await pickToken(cmd.token);
+    if (!token) return { text: `I don't know the token “${cmd.token}”. I can pay in ${tokens.map((t) => t.symbol).join(" or ")}.` };
     const amount = amountOf(token, cmd.amount);
     const f = fmtToken(token);
-    const found = resolveBiller(cmd.billerQuery, await chain.billers());
+    const list = await listBillers();
+    const found = resolveBiller(cmd.billerQuery, list);
     if (found.candidates) return { text: `Which one: ${found.candidates.map((b) => b.name).join(", ")}?` };
-    if (!found.biller) return { text: `“${cmd.billerQuery}” is not on your allowlist. Send “billers” to see who I can pay.` };
+    if (!found.biller) return { text: unknownBillerText(cmd.billerQuery, list) };
     const biller = found.biller;
-    const ref = (cmd.ref || defaultRef(biller.name, new Date(now()))).slice(0, 100);
+    let ref = (cmd.ref || defaultRef(biller.name, new Date(now()))).slice(0, 100);
 
     // Check the limits first so the owner gets a clear answer; the contract checks them again.
-    const [state_, paid] = await Promise.all([chain.tokenState(token), chain.refPaid(ref)]);
+    const [state_, alreadyPaid] = await Promise.all([chain.tokenState(token), chain.refPaid(ref)]);
     const refuse = (errorName, args) => ({ text: explainRefusal(new ContractRefusal(errorName, args), f) });
-    if (!state_.enabled) return refuse("TokenNotEnabled");
+    if (!state_.enabled) return { text: await tokenOffText(token) };
     if (amount === 0n) return refuse("ZeroAmount");
-    if (paid) return { text: `Bill “${ref}” to ${biller.name} is already paid. Add “ref …” with the new bill's reference to pay another one.` };
+    if (alreadyPaid) {
+      if (cmd.ref && !cmd.newBill) {
+        return { text: `Bill “${ref}” to ${biller.name} is already paid. If this is a different bill, add its own reference, e.g. “ref INV-205”.` };
+      }
+      // The monthly reference stops the same bill being paid twice by mistake. A new bill gets
+      // the next free reference, but only after the owner says “yes”.
+      const next = await nextFreeRef(ref);
+      if (!cmd.newBill) {
+        makeOffer({ amount: cmd.amount, token: token.symbol, billerQuery: biller.address, ref: next, newBill: true });
+        return {
+          text: [
+            `You already paid ${biller.name} this month (bill “${ref}”).`,
+            `Is this a new bill? Reply “yes” and I'll pay ${f(amount)} as bill “${next}”.`,
+          ].join("\n"),
+        };
+      }
+      ref = next;
+    }
+    lastPay = { amount: cmd.amount, token: token.symbol, billerQuery: biller.address };
     if (amount > state_.maxPerPayment) return refuse("AboveMaxPerPayment", [amount, state_.maxPerPayment]);
     if (amount > state_.remainingToday) return { text: `That is more than is left of today's cap: ${f(state_.remainingToday)} of ${f(state_.dailyCap)}.` };
     if (amount > state_.balance) return { text: `The account holds only ${f(state_.balance)}.` };
@@ -383,6 +476,56 @@ export function createAgent({
     };
   }
 
+  /** “yes” / “pay another one”: pay the offered bill, or offer the last one again. */
+  async function confirm() {
+    const open = offer && now() - offer.at < OFFER_MINUTES * 60_000 ? offer.cmd : null;
+    offer = null;
+    if (open) return payRequest(open);
+    // Never pay on a bare “yes” without an offer: turn the last payment into an offer first.
+    if (lastPay) {
+      const token = tokenBySymbol(lastPay.token);
+      const { biller } = resolveBiller(lastPay.billerQuery, await listBillers());
+      if (token && biller) {
+        const monthly = defaultRef(biller.name, new Date(now()));
+        const ref = (await chain.refPaid(monthly)) ? await nextFreeRef(monthly) : monthly;
+        makeOffer({ ...lastPay, ref, newBill: true });
+        return { text: `Pay ${fmtToken(token)(amountOf(token, lastPay.amount))} to ${biller.name} again, as bill “${ref}”? Reply “yes” to confirm.` };
+      }
+    }
+    return { text: `There's nothing waiting for a yes. Tell me a bill to pay, like “${await example()}”.` };
+  }
+
+  /** “Sent” / “I funded it”: show what has arrived. */
+  async function funded() {
+    const s = await chain.snapshot();
+    const held = s.tokens.filter((t) => t.balance > 0n).map((t) => fmtToken(t)(t.balance));
+    if (!held.length) {
+      return {
+        text: [
+          "Nothing has arrived in your account yet. Transfers usually land within a few seconds, so send “status” again in a moment.",
+          "",
+          fundText(chain.accountAddress),
+        ].join("\n"),
+      };
+    }
+    return { text: `Thanks! Your account now holds ${held.join(" and ")}.\nTell me a bill to pay, like “${await example()}”.` };
+  }
+
+  /** A payment with something missing, usually the amount (“pay for school bill”). */
+  async function payHelp(query) {
+    const list = await listBillers();
+    const token = await pickToken(null);
+    const sample = sampleAmount(token.symbol);
+    if (query) {
+      const found = resolveBiller(query, list);
+      if (found.biller) return { text: `How much should I pay ${found.biller.name}? Say it like: pay ${sample} ${token.symbol} to ${shortName(found.biller.name)}` };
+      if (found.candidates) return { text: `Which one: ${found.candidates.map((b) => b.name).join(", ")}? Then say how much, like: pay ${sample} ${token.symbol} to ${shortName(found.candidates[0].name)}` };
+      if (query.split(/\s+/).some((w) => !FILLER.test(w))) return { text: unknownBillerText(query, list) };
+    }
+    const names = list.filter((b) => b.allowed).map((b) => b.name);
+    return { text: [`Tell me how much and who to pay, like: ${await example(list)}`, ...(names.length ? [`Your billers: ${names.join(", ")}`] : [])].join("\n") };
+  }
+
   // ---------------------------------------------------------------- recurring bills
 
   const schedules = () => state.get().schedules || [];
@@ -394,16 +537,17 @@ export function createAgent({
     if (parsed.error) return { text: parsed.error };
     const active = schedules().filter((s) => s.active);
     if (active.length >= MAX_SCHEDULES) return { text: `You already have ${MAX_SCHEDULES} recurring bills. Stop one first (“schedules” lists them).` };
-    const token = cmd.token ? tokenBySymbol(cmd.token) : defaultToken;
-    if (!token) return { text: `I don't know the token ${cmd.token}. I know ${tokens.map((t) => t.symbol).join(", ")}.` };
+    const token = await pickToken(cmd.token);
+    if (!token) return { text: `I don't know the token “${cmd.token}”. I can pay in ${tokens.map((t) => t.symbol).join(" or ")}.` };
     const amount = amountOf(token, cmd.amount);
     const f = fmtToken(token);
-    const found = resolveBiller(cmd.billerQuery, await chain.billers());
+    const list = await listBillers();
+    const found = resolveBiller(cmd.billerQuery, list);
     if (found.candidates) return { text: `Which one: ${found.candidates.map((b) => b.name).join(", ")}?` };
-    if (!found.biller) return { text: `“${cmd.billerQuery}” is not on your allowlist. Send “billers” to see who I can pay.` };
+    if (!found.biller) return { text: unknownBillerText(cmd.billerQuery, list) };
     const limits = await chain.tokenState(token);
     const refuse = (errorName, args) => ({ text: explainRefusal(new ContractRefusal(errorName, args), f) });
-    if (!limits.enabled) return refuse("TokenNotEnabled");
+    if (!limits.enabled) return { text: await tokenOffText(token) };
     if (amount === 0n) return refuse("ZeroAmount");
     if (amount > limits.maxPerPayment) return refuse("AboveMaxPerPayment", [amount, limits.maxPerPayment]);
 
@@ -503,7 +647,7 @@ export function createAgent({
         return { act: action(Kind.SetBiller, { target: address, name: cmd.name }), summary: `Allow biller ${cmd.name} (${address})` };
       }
       case "remove_biller": {
-        const found = resolveBiller(cmd.billerQuery, await chain.billers());
+        const found = resolveBiller(cmd.billerQuery, await listBillers());
         if (found.candidates) throw new InputError(`Which one: ${found.candidates.map((b) => b.name).join(", ")}?`);
         if (!found.biller) throw new InputError(`“${cmd.billerQuery}” is not on your allowlist.`);
         return { act: action(Kind.RemoveBiller, { target: found.biller.address }), summary: `Remove biller ${found.biller.name}` };
@@ -660,8 +804,14 @@ export function createAgent({
         ].join("\n"),
       };
     }
+    // An offer only stands for the very next message.
+    if (cmd.kind !== "confirm") offer = null;
     try {
       switch (cmd.kind) {
+        case "confirm":
+          return await confirm();
+        case "funded":
+          return await funded();
         case "fund":
           return { text: fundText(chain.accountAddress) };
         case "help":
@@ -683,16 +833,16 @@ export function createAgent({
         case "stop_schedule":
           return stopSchedule(cmd.id);
         case "llm_unavailable":
-          return { text: "My AI helper is busy right now, so I couldn't read that. Try again in a moment, or use a command like “pay 15 fUSD to electricity” (send “help” for the list)." };
+          return { text: `My AI helper is busy right now, so I couldn't read that. Try again in a moment, or use a command like “${await example()}” (send “help” for the list).` };
         case "pay_help":
-          return { text: "Say it like: pay 15 fUSD to IBEDC electricity" };
+          return await payHelp(cmd.billerQuery);
         case "settings_help":
           return { text: SETTINGS_HELP };
         default:
           if (["pause", "resume", "revoke", "renew", "add_biller", "remove_biller", "set_limits", "disable_token", "set_max_payments", "withdraw"].includes(cmd.kind)) {
             return await settingsRequest(cmd);
           }
-          return { text: "I didn't catch that. Tell me a bill to pay, like “pay 15 fUSD to electricity”, or send “help”." };
+          return { text: `I didn't catch that. Tell me a bill to pay, like “${await example()}”, or send “help”.` };
       }
     } catch (error) {
       if (error instanceof InputError) return { text: error.message };

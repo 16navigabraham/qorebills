@@ -12,6 +12,12 @@ function required(env, name) {
   return value;
 }
 
+/** Meta's Muse Spark reads free-form messages when META_API_KEY is set; without it, typed commands only. */
+export function llmConfig(env = process.env) {
+  const apiKey = env.META_API_KEY?.trim();
+  return apiKey ? { apiKey, model: env.META_MODEL?.trim() || "muse-spark-1.1" } : null;
+}
+
 export function loadConfig(env = process.env) {
   const tokens = env.TOKENS ? JSON.parse(env.TOKENS) : DEFAULT_TOKENS;
   // Optional: the operator's Telegram id, told when the agent's main key needs gas.
@@ -32,8 +38,7 @@ export function loadConfig(env = process.env) {
     maxUsers: Number(env.MAX_USERS || 50),
     publicUrl: required(env, "PUBLIC_URL").replace(/\/+$/, ""),
     port: Number(env.PORT || 8787),
-    geminiApiKey: env.GEMINI_API_KEY?.trim() || null,
-    geminiModel: env.GEMINI_MODEL || "gemini-3.1-flash-lite",
+    llm: llmConfig(env),
     approvalMinutes: Number(env.APPROVAL_MINUTES || 30),
     tokens: tokens.map((t) => ({ ...t, address: getAddress(t.address) })),
   };

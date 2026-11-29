@@ -91,3 +91,12 @@ test("parses recurring bills", () => {
   assert.deepEqual(parseCommand("/stop schedule #12", tokens), { kind: "stop_schedule", id: 12 });
   assert.deepEqual(parseCommand("cancel", tokens), { kind: "cancel" });
 });
+
+test("reads yes, sent and payments with something missing", () => {
+  for (const text of ["yes", "Yes!", "pay another one", "Pay again", "new bill", "ok"]) assert.equal(parseCommand(text, DEFAULT_TOKENS).kind, "confirm", text);
+  for (const text of ["Sent", "sent it", "I've funded it", "done", "I have sent the QOR"]) assert.equal(parseCommand(text, DEFAULT_TOKENS).kind, "funded", text);
+  assert.deepEqual(parseCommand("Pay for school bill", DEFAULT_TOKENS), { kind: "pay_help", billerQuery: "for school bill" });
+  assert.deepEqual(parseCommand("pay 15 dollars to water", DEFAULT_TOKENS), { kind: "pay", amount: "15", token: "fUSD", billerQuery: "water", ref: null });
+  // A currency we don't pay in is kept, so the agent refuses it instead of paying in another token.
+  assert.deepEqual(parseCommand("pay 15 naira to water", DEFAULT_TOKENS), { kind: "pay", amount: "15", token: "naira", billerQuery: "water", ref: null });
+});

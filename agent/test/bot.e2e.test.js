@@ -145,10 +145,10 @@ test("one user's wallet cannot approve another user's payment", async () => {
   assert.equal(byA.status, 200);
 });
 
-test("the demo stops taking new accounts at its limit", async () => {
+test("stops taking new accounts at its limit", async () => {
   const reply = await bot.handle("333", "hi");
   assert.equal(reply.link, undefined);
-  assert.match(reply.text, /demo is full/);
+  assert.match(reply.text, /reached its account limit/);
 });
 
 test("a restarted bot picks every user up again", async () => {
@@ -165,4 +165,27 @@ test("a restarted bot picks every user up again", async () => {
   await restarted.start();
   assert.match((await restarted.handle("222", "history")).text, /7 fUSD to IBEDC electricity/);
   assert.match((await restarted.handle("111", "billers")).text, /IBEDC electricity/);
+});
+
+test("the operator's “Sent” reports the gas balance; anyone else's reports their own account", async () => {
+  let gasUqor = 25_000_000n;
+  const main = { ...globalThis.mainKey, qore: { ...globalThis.mainKey.qore, balanceUqor: async () => gasUqor } };
+  const operatorBot = createBot({
+    main,
+    userKey: globalThis.botOptions.keyFor,
+    createKeeper: () => ({ run: async () => ({ ready: true }), start() {}, stop() {} }),
+    store,
+    factoryAddress: factory,
+    adminId: "111",
+    notifyUser: async () => {},
+    log: { info() {}, warn() {}, error() {} },
+    agentOptions: { tokens: globalThis.botOptions.tokens, cosmosChainId: "qorechain-diana", publicUrl: "https://bills.example", addresses, log: { warn() {}, error() {} } },
+  });
+  const operator = (await operatorBot.handle("111", "Sent")).text;
+  assert.match(operator, /^Thanks! The agent's main key now holds 25 QOR for gas\.\n\nThanks! Your account now holds /);
+  gasUqor = 1_000_000n;
+  assert.match((await operatorBot.handle("111", "sent")).text, /^The agent's main key holds 1 QOR, still under 3 QOR\./);
+  const other = (await operatorBot.handle("222", "Sent")).text;
+  assert.match(other, /^Thanks! Your account now holds /);
+  assert.doesNotMatch(other, /main key/);
 });
