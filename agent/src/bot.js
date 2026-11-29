@@ -146,7 +146,7 @@ export function createBot({
         const current = state.get();
         if ((current.setups || 0) >= maxSetupsPerUser) return `You have already created ${maxSetupsPerUser} accounts. Keep using the one you have.`;
         const withAccounts = Object.values(users()).filter((u) => u.account).length;
-        if (!current.account && withAccounts >= maxUsers) return "This testnet demo is full right now. Try again later.";
+        if (!current.account && withAccounts >= maxUsers) return "QoreBills has reached its account limit for now. Try again later.";
         return null;
       },
       onAccountReady: async (account) => {

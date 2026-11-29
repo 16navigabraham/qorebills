@@ -5,7 +5,7 @@ import { LlmUnavailable, createLlmParser } from "../src/llm.js";
 
 // Gemini is stubbed: these tests check what the agent does with its answer, not the model.
 const answering = (out) => async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] }) });
-const ctx = { billers: [{ name: "Hostel rent (demo)", allowed: true }], tokens: [{ symbol: "QOR" }, { symbol: "fUSD" }] };
+const ctx = { billers: [{ name: "Hostel rent", allowed: true }], tokens: [{ symbol: "QOR" }, { symbol: "fUSD" }] };
 const parse = (out) => createLlmParser({ apiKey: "k", model: "m", fetchImpl: answering(out) })("whatever", ctx);
 
 test("free-form requests become the same commands as typed ones", async () => {
@@ -69,7 +69,7 @@ test("reads Meta Muse Spark's answer from its Messages API", async () => {
   assert.deepEqual(body.output_config, { effort: "low" }); // bounded reasoning leaves room for the answer
   assert.equal(body.tools[0].name, "command");
   assert.ok(!JSON.stringify(body).includes("cache_control")); // Meta's endpoint refuses Anthropic's cache TTL
-  assert.match(body.messages[0].content, /Billers: Hostel rent \(demo\)\./);
+  assert.match(body.messages[0].content, /Billers: Hostel rent\./);
 
   assert.deepEqual(await meta(call({ kind: "pay", billerQuery: "school fees" }))("pay for school", ctx), { kind: "pay_help", billerQuery: "school fees" });
   assert.deepEqual(await meta(call({ kind: "confirm" }))("pay another one", ctx), { kind: "confirm" });

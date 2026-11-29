@@ -30,19 +30,19 @@ const keyFor = async (index) => {
 };
 const main = await keyFor(0);
 
-// Demo billers for the setup page: addresses derived from the master key far above the user
+// Starter billers for the setup page: addresses derived from the master key far above the user
 // indexes, so test payments land in addresses this agent controls instead of being lost.
 const DEMO_BILLERS = ["Electricity", "Water", "Internet data", "TV subscription", "Hostel rent", "School fees"];
 const demoBillers = [];
 for (const [i, name] of DEMO_BILLERS.entries()) {
   const { evm } = await deriveUnifiedAccount(mnemonic, 1_000_000 + i);
-  demoBillers.push({ name: `${name} (demo)`, address: evm });
+  demoBillers.push({ name, address: evm });
 }
 log.info(`[qorebills] main key ${main.qore.address} (${main.qore.evmAddress})${created ? ", new master key created" : ""}`);
 log.info(`[qorebills] free-form messages: ${config.llm ? `${config.llm.provider} (${config.llm.model})` : "off, typed commands only"}`);
 
 // The gas dispenser: a key linked to the main key under a native QoreChain spending rule.
-// Index 999999 is far above the user key indexes (1, 2, …) and below the demo billers (1000000+).
+// Index 999999 is far above the user key indexes (1, 2, …) and below the starter billers (1000000+).
 const dispenserAccount = await createQoreAccount({ mnemonic, index: 999_999, rest: config.restUrl, rpc: config.rpcUrl, chainId: config.cosmosChainId });
 const gasDispenser = createGasDispenser({ owner: main.qore, dispenser: dispenserAccount, rest: config.restUrl, chainId: config.cosmosChainId, log });
 log.info(`[qorebills] gas dispenser ${gasDispenser.address} (${gasDispenser.evmAddress})`);

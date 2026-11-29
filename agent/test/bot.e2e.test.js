@@ -145,10 +145,10 @@ test("one user's wallet cannot approve another user's payment", async () => {
   assert.equal(byA.status, 200);
 });
 
-test("the demo stops taking new accounts at its limit", async () => {
+test("stops taking new accounts at its limit", async () => {
   const reply = await bot.handle("333", "hi");
   assert.equal(reply.link, undefined);
-  assert.match(reply.text, /demo is full/);
+  assert.match(reply.text, /reached its account limit/);
 });
 
 test("a restarted bot picks every user up again", async () => {

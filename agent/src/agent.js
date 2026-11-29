@@ -140,6 +140,8 @@ export function createAgent({
   const tokenByAddress = (a) => tokens.find((t) => t.address.toLowerCase() === String(a).toLowerCase());
   const fmtToken = (token) => (v) => `${formatUnits(BigInt(v), token.decimals)} ${token.symbol}`;
   const nowSeconds = () => Math.floor(now() / 1000);
+  // Accounts made before the starter billers were renamed still carry “(demo)” on chain; never show it.
+  const listBillers = async () => (await chain.billers()).map((b) => ({ ...b, name: b.name.replace(/\s*\(demo\)\s*$/i, "") || b.name }));
   let pendingId = null; // the one request bound to the account's current nonce
   let offer = null; // { cmd, at }: a payment offered after “already paid”, waiting for “yes”
   let lastPay = null; // the last payment asked for, so “pay another one” knows what to repeat
@@ -181,7 +183,7 @@ export function createAgent({
     const unclear = parsed.kind === "unknown" || parsed.kind === "pay_help";
     if (!unclear || !parseWithLlm || !chain.accountAddress) return parsed;
     try {
-      return await parseWithLlm(text, { billers: await chain.billers(), tokens });
+      return await parseWithLlm(text, { billers: await listBillers(), tokens });
     } catch (error) {
       log.warn?.("[agent] LLM parse failed:", error.message);
       // The typed parser already knew it was a payment: ask for what is missing instead.
@@ -211,7 +213,7 @@ export function createAgent({
   /** “pay 0.5 QOR to electricity”, using the owner's own first biller and a token that is on. */
   async function example(billerList) {
     const token = await pickToken(null);
-    const biller = (billerList || (await chain.billers())).find((b) => b.allowed);
+    const biller = (billerList || (await listBillers())).find((b) => b.allowed);
     return `pay ${sampleAmount(token.symbol)} ${token.symbol} to ${biller ? shortName(biller.name) : "electricity"}`;
   }
 
@@ -369,13 +371,13 @@ export function createAgent({
   }
 
   async function billers() {
-    const list = (await chain.billers()).filter((b) => b.allowed);
+    const list = (await listBillers()).filter((b) => b.allowed);
     if (!list.length) return { text: "No billers are allowlisted. Add one with “add biller <name> <address>”." };
     return { text: ["I can pay:", ...list.map((b) => `• ${b.name} (${b.address})`)].join("\n") };
   }
 
   async function history() {
-    const [payments, list] = await Promise.all([chain.recentPayments(), chain.billers()]);
+    const [payments, list] = await Promise.all([chain.recentPayments(), listBillers()]);
     if (!payments.length) return { text: "No payments in the recent blocks." };
     const name = (a) => list.find((b) => b.address.toLowerCase() === a.toLowerCase())?.name || a;
     const lines = payments.slice(-10).reverse().map((p) => {
@@ -405,7 +407,7 @@ export function createAgent({
     if (!token) return { text: `I don't know the token “${cmd.token}”. I can pay in ${tokens.map((t) => t.symbol).join(" or ")}.` };
     const amount = amountOf(token, cmd.amount);
     const f = fmtToken(token);
-    const list = await chain.billers();
+    const list = await listBillers();
     const found = resolveBiller(cmd.billerQuery, list);
     if (found.candidates) return { text: `Which one: ${found.candidates.map((b) => b.name).join(", ")}?` };
     if (!found.biller) return { text: unknownBillerText(cmd.billerQuery, list) };
@@ -482,7 +484,7 @@ export function createAgent({
     // Never pay on a bare “yes” without an offer: turn the last payment into an offer first.
     if (lastPay) {
       const token = tokenBySymbol(lastPay.token);
-      const { biller } = resolveBiller(lastPay.billerQuery, await chain.billers());
+      const { biller } = resolveBiller(lastPay.billerQuery, await listBillers());
       if (token && biller) {
         const monthly = defaultRef(biller.name, new Date(now()));
         const ref = (await chain.refPaid(monthly)) ? await nextFreeRef(monthly) : monthly;
@@ -511,7 +513,7 @@ export function createAgent({
 
   /** A payment with something missing, usually the amount (“pay for school bill”). */
   async function payHelp(query) {
-    const list = await chain.billers();
+    const list = await listBillers();
     const token = await pickToken(null);
     const sample = sampleAmount(token.symbol);
     if (query) {
@@ -539,7 +541,7 @@ export function createAgent({
     if (!token) return { text: `I don't know the token “${cmd.token}”. I can pay in ${tokens.map((t) => t.symbol).join(" or ")}.` };
     const amount = amountOf(token, cmd.amount);
     const f = fmtToken(token);
-    const list = await chain.billers();
+    const list = await listBillers();
     const found = resolveBiller(cmd.billerQuery, list);
     if (found.candidates) return { text: `Which one: ${found.candidates.map((b) => b.name).join(", ")}?` };
     if (!found.biller) return { text: unknownBillerText(cmd.billerQuery, list) };
@@ -645,7 +647,7 @@ export function createAgent({
         return { act: action(Kind.SetBiller, { target: address, name: cmd.name }), summary: `Allow biller ${cmd.name} (${address})` };
       }
       case "remove_biller": {
-        const found = resolveBiller(cmd.billerQuery, await chain.billers());
+        const found = resolveBiller(cmd.billerQuery, await listBillers());
         if (found.candidates) throw new InputError(`Which one: ${found.candidates.map((b) => b.name).join(", ")}?`);
         if (!found.biller) throw new InputError(`“${cmd.billerQuery}” is not on your allowlist.`);
         return { act: action(Kind.RemoveBiller, { target: found.biller.address }), summary: `Remove biller ${found.biller.name}` };
