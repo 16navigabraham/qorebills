@@ -213,6 +213,36 @@ test("guides the owner when something is missing", async () => {
   assert.match((await agent.handle("what is this")).text, /^I didn't catch that\. Tell me a bill to pay, like “pay 15 fUSD to ibedc electricity”/);
 });
 
+test("too much? a new amount pays the same biller", async () => {
+  const refused = (await agent.handle("pay 120 fUSD to water board")).text;
+  assert.equal(refused, "That is above the most I can pay at once (100 fUSD), even with your approval.\nReply with a smaller amount, like “100 fUSD”, and I'll pay Water board that instead.");
+  // "yes" to a refusal pays nothing: it asks for an amount.
+  assert.match((await agent.handle("Nah, yes")).text, /^I didn't catch that|^I couldn't pay that amount to Water board/);
+  assert.match((await agent.handle("yes")).text, /^I couldn't pay that amount to Water board\. Reply with a smaller amount/);
+  assert.match((await agent.handle("5 fUSD then")).text, /^Paid 5 fUSD to Water board \(ref water-board-\d{4}-\d{2}\)\.\ntx 0x/);
+  // Nothing is waiting any more, so a bare amount asks who to pay.
+  assert.match((await agent.handle("2 fUSD")).text, /^Who should I pay 2 fUSD to\?/);
+});
+
+test("reads a forwarded bill and pays it once", async () => {
+  const bill = { kind: "bill", amount: "3", token: "fUSD", billerQuery: "IBEDC", ref: "INV-2211", due: "5 Dec" };
+  const reader = createAgent({
+    chain,
+    tokens: [{ symbol: "QOR", address: "0x0000000000000000000000000000000000000000", decimals: 18 }, { symbol: "fUSD", address: token, decimals: 6 }],
+    cosmosChainId: "qorechain-diana",
+    publicUrl: "https://bills.example",
+    addresses,
+    state: memoryState(),
+    parseWithLlm: async () => bill,
+    log: { warn() {}, error() {} },
+  });
+  const sms = "IBEDC: Dear customer, your bill of 3 fUSD for meter 4501 is ready. Ref INV-2211. Pay by 5 Dec.";
+  const first = (await reader.handle(sms)).text;
+  assert.match(first, /^📄 I read this bill as: 3 fUSD to “IBEDC”, reference INV-2211, due 5 Dec\.\n\nPaid 3 fUSD to IBEDC electricity \(ref INV-2211\)\.\ntx 0x/);
+  // The same bill forwarded again is caught by its reference.
+  assert.match((await reader.handle(sms)).text, /\n\nBill “INV-2211” to IBEDC electricity is already paid\./);
+});
+
 test("asks for a post-quantum approval above the auto-pay limit, then pays", async () => {
   const reply = await agent.handle("pay 60 fUSD to water board ref NOV-RENT");
   assert.match(reply.text, /above your auto-pay limit of 20 fUSD/);

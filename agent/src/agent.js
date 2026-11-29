@@ -37,6 +37,7 @@ export const HELP = [
 const PLAIN_LANGUAGE = [
   "Just tell me what to pay, in your own words:",
   "“settle my light bill, 0.5 QOR”",
+  "📄 Or paste a bill or payment SMS: I read it, then pay or ask for your approval.",
   "“send 0.5 QOR for rent every month on the 1st”",
   "“how much can I still spend today?”",
   "",
@@ -144,7 +145,8 @@ export function createAgent({
   const listBillers = async () => (await chain.billers()).map((b) => ({ ...b, name: b.name.replace(/\s*\(demo\)\s*$/i, "") || b.name }));
   let pendingId = null; // the one request bound to the account's current nonce
   let offer = null; // { cmd, at }: a payment offered after “already paid”, waiting for “yes”
-  let lastPay = null; // the last payment asked for, so “pay another one” knows what to repeat
+  let lastPay = null; // the last payment made or sent for approval, so “pay another one” knows what to repeat
+  let lastTry = null; // { token, billerQuery, at }: a payment refused as too large, so “2 QOR then” can retry it
 
   const saved = state.get();
   if (saved.account && !chain.accountAddress) chain.useAccount(saved.account);
@@ -437,10 +439,20 @@ export function createAgent({
       }
       ref = next;
     }
+    // Too much right now: say the most that would work, and remember the biller so a reply
+    // like “2 QOR then” pays that amount instead.
+    const most = [state_.maxPerPayment, state_.remainingToday, state_.balance].reduce((a, b) => (b < a ? b : a));
+    const tooMuch = (text) => {
+      if (most <= 0n || cmd.ref) return { text };
+      lastTry = { token: token.symbol, billerQuery: biller.address, at: now() };
+      return { text: `${text}\nReply with a smaller amount, like “${formatUnits(most, token.decimals)} ${token.symbol}”, and I'll pay ${biller.name} that instead.` };
+    };
+    if (amount > state_.maxPerPayment) return tooMuch(explainRefusal(new ContractRefusal("AboveMaxPerPayment", [amount, state_.maxPerPayment]), f));
+    if (amount > state_.remainingToday) return tooMuch(`That is more than is left of today's cap: ${f(state_.remainingToday)} of ${f(state_.dailyCap)}.`);
+    if (amount > state_.balance) return tooMuch(`The account holds only ${f(state_.balance)}.`);
+    lastTry = null;
+    // Remembered only once it is paid or waiting for approval, so “pay another one” repeats a real payment.
     lastPay = { amount: cmd.amount, token: token.symbol, billerQuery: biller.address };
-    if (amount > state_.maxPerPayment) return refuse("AboveMaxPerPayment", [amount, state_.maxPerPayment]);
-    if (amount > state_.remainingToday) return { text: `That is more than is left of today's cap: ${f(state_.remainingToday)} of ${f(state_.dailyCap)}.` };
-    if (amount > state_.balance) return { text: `The account holds only ${f(state_.balance)}.` };
 
     if (amount <= state_.autoPayLimit) {
       try {
@@ -481,6 +493,11 @@ export function createAgent({
     const open = offer && now() - offer.at < OFFER_MINUTES * 60_000 ? offer.cmd : null;
     offer = null;
     if (open) return payRequest(open);
+    const retry = recentTry();
+    if (retry) {
+      const { biller } = resolveBiller(retry.billerQuery, await listBillers());
+      return { text: `I couldn't pay that amount${biller ? ` to ${biller.name}` : ""}. Reply with a smaller amount, like “1 ${retry.token}”, and I'll pay that instead.` };
+    }
     // Never pay on a bare “yes” without an offer: turn the last payment into an offer first.
     if (lastPay) {
       const token = tokenBySymbol(lastPay.token);
@@ -493,6 +510,37 @@ export function createAgent({
       }
     }
     return { text: `There's nothing waiting for a yes. Tell me a bill to pay, like “${await example()}”.` };
+  }
+
+  /**
+   * A bill the owner pasted or forwarded (an SMS from the power company, an invoice). The agent
+   * says what it read, then decides like any payment: pay within the auto-pay limit, ask for a
+   * post-quantum approval above it, refuse past the caps. The bill's own reference is used, so the
+   * same bill forwarded twice is never paid twice.
+   */
+  async function readBill(cmd) {
+    const read = [
+      `📄 I read this bill as: ${cmd.amount} ${cmd.token || (await pickToken(null)).symbol} to “${cmd.billerQuery}”`,
+      cmd.ref ? `, reference ${cmd.ref}` : "",
+      cmd.due ? `, due ${cmd.due}` : "",
+      ".",
+    ].join("");
+    const reply = await payRequest({ amount: cmd.amount, token: cmd.token, billerQuery: cmd.billerQuery, ref: cmd.ref || null });
+    return { ...reply, text: `${read}\n\n${reply.text}` };
+  }
+
+  const recentTry = () => (lastTry && now() - lastTry.at < OFFER_MINUTES * 60_000 ? lastTry : null);
+
+  /** “2 QOR then”: a new amount for the payment just refused as too large. */
+  async function amountOnly(cmd) {
+    const retry = recentTry();
+    if (retry) return payRequest({ amount: cmd.amount, token: cmd.token || retry.token, billerQuery: retry.billerQuery, ref: null });
+    const token = cmd.token ? tokenBySymbol(cmd.token) : await pickToken(null);
+    const symbol = token?.symbol || cmd.token;
+    const names = (await listBillers()).filter((b) => b.allowed).map((b) => b.name);
+    return {
+      text: [`Who should I pay ${cmd.amount} ${symbol} to? Say it like: pay ${cmd.amount} ${symbol} to electricity`, ...(names.length ? [`Your billers: ${names.join(", ")}`] : [])].join("\n"),
+    };
   }
 
   /** “Sent” / “I funded it”: show what has arrived. */
@@ -810,6 +858,10 @@ export function createAgent({
       switch (cmd.kind) {
         case "confirm":
           return await confirm();
+        case "amount_only":
+          return await amountOnly(cmd);
+        case "bill":
+          return await readBill(cmd);
         case "funded":
           return await funded();
         case "fund":

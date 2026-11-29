@@ -33,6 +33,9 @@ const CONFIRM = /^(yes|y|yeah|yep|ok|okay|sure|go ahead|do it|confirm|new|new bi
 // "sent", "I've funded it", "done": the owner says money is on its way.
 export const FUNDED = /^(i('ve| have)? )?(just )?(sent|funded|topped up|deposited|added|done)( it| (the )?(qor|money|funds|gas))?( now)?$/i;
 
+// "2 QOR then", "make it 1.5", "ok 2 qor instead": a new amount for the payment just refused.
+const AMOUNT_ONLY = /^(?:(?:ok|okay|fine|then|make it|try|just|do|pay)\s+)*(\d+(?:\.\d+)?)\s*([a-z$]+)?(?:\s+(?:then|instead|only|please))*$/i;
+
 const bare = (text) => text.toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
 
 /** Parse "pay 15 fusd to ibedc electricity ref nov-26" (the leading slash is optional). */
@@ -40,6 +43,15 @@ export function parseCommand(text, tokens) {
   const trimmed = String(text || "").trim();
   if (CONFIRM.test(bare(trimmed))) return { kind: "confirm" };
   if (FUNDED.test(bare(trimmed))) return { kind: "funded" };
+  const amountOnly = AMOUNT_ONLY.exec(trimmed.toLowerCase().replace(/[!?,]+/g, " ").replace(/\.\s*$/, "").replace(/\s+/g, " ").trim());
+  // Only a currency may follow the amount: "pay 2 water" names a biller, so it is a payment.
+  const currency = (w) => !w || tokens.some((t) => t.symbol.toLowerCase() === w) || /^(dollars?|usd|\$|naira|ngn|usdt|usdc|eth|btc)$/.test(w);
+  if (amountOnly && currency(amountOnly[2])) {
+    const [, amount, word] = amountOnly;
+    const named = /^(dollars?|usd|\$)$/.test(word || "") ? "fusd" : word;
+    const token = word ? tokens.find((t) => t.symbol.toLowerCase() === named)?.symbol || word : null;
+    return { kind: "amount_only", amount, token };
+  }
   const first = trimmed.split(/\s+/)[0]?.replace(/^\//, "").replace(/@\w+$/, "").toLowerCase();
   if (SIMPLE[first] && trimmed.split(/\s+/).length === 1) return { kind: SIMPLE[first] };
   // stop schedule 2 / stop 2
