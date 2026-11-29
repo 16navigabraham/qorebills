@@ -168,7 +168,7 @@ test("the owner creates the account with one post-quantum signature", async () =
 
 test("pays a small bill on its own", async () => {
   const reply = await agent.handle("pay 15 fUSD to ibedc");
-  assert.match(reply.text, /^Paid 15 fUSD to IBEDC electricity \(ref ibedc-electricity-\d{4}-\d{2}\)\.\ntx 0x[0-9a-f]{64}$/);
+  assert.match(reply.text, /^Paid 15 fUSD to IBEDC electricity \(ref ibedc-electricity-\d{4}-\d{2}\)\.\nWithin your auto-pay limit of 20 fUSD, so I paid it on my own\.\ntx 0x[0-9a-f]{64}$/);
   assert.match((await agent.handle("pay 15 fUSD to ibedc")).text, /already paid/);
 });
 
@@ -189,7 +189,7 @@ test("shows status and billers", async () => {
 test("a second bill to the same biller this month needs a yes", async () => {
   const offer = (await agent.handle("pay 15 fUSD to ibedc")).text;
   assert.match(offer, /^You already paid IBEDC electricity this month \(bill “ibedc-electricity-\d{4}-\d{2}”\)\.\nIs this a new bill\? Reply “yes” and I'll pay 15 fUSD as bill “ibedc-electricity-\d{4}-\d{2}-2”\.$/);
-  assert.match((await agent.handle("yes")).text, /^Paid 15 fUSD to IBEDC electricity \(ref ibedc-electricity-\d{4}-\d{2}-2\)\.\ntx 0x[0-9a-f]{64}$/);
+  assert.match((await agent.handle("yes")).text, /^Paid 15 fUSD to IBEDC electricity \(ref ibedc-electricity-\d{4}-\d{2}-2\)\.\nWithin your auto-pay limit of 20 fUSD, so I paid it on my own\.\ntx 0x[0-9a-f]{64}$/);
   // Without an open offer, "pay another one" never pays by itself: it offers the next bill first.
   assert.match((await agent.handle("pay another one")).text, /^Pay 15 fUSD to IBEDC electricity again, as bill “ibedc-electricity-\d{4}-\d{2}-3”\? Reply “yes” to confirm\.$/);
   // Any other message withdraws the offer.
@@ -219,7 +219,7 @@ test("too much? a new amount pays the same biller", async () => {
   // "yes" to a refusal pays nothing: it asks for an amount.
   assert.match((await agent.handle("Nah, yes")).text, /^I didn't catch that|^I couldn't pay that amount to Water board/);
   assert.match((await agent.handle("yes")).text, /^I couldn't pay that amount to Water board\. Reply with a smaller amount/);
-  assert.match((await agent.handle("5 fUSD then")).text, /^Paid 5 fUSD to Water board \(ref water-board-\d{4}-\d{2}\)\.\ntx 0x/);
+  assert.match((await agent.handle("5 fUSD then")).text, /^Paid 5 fUSD to Water board \(ref water-board-\d{4}-\d{2}\)\.\nWithin your auto-pay limit of 20 fUSD, so I paid it on my own\.\ntx 0x/);
   // Nothing is waiting any more, so a bare amount asks who to pay.
   assert.match((await agent.handle("2 fUSD")).text, /^Who should I pay 2 fUSD to\?/);
 });
@@ -238,7 +238,9 @@ test("reads a forwarded bill and pays it once", async () => {
   });
   const sms = "IBEDC: Dear customer, your bill of 3 fUSD for meter 4501 is ready. Ref INV-2211. Pay by 5 Dec.";
   const first = (await reader.handle(sms)).text;
-  assert.match(first, /^📄 I read this bill as: 3 fUSD to “IBEDC”, reference INV-2211, due 5 Dec\.\n\nPaid 3 fUSD to IBEDC electricity \(ref INV-2211\)\.\ntx 0x/);
+  assert.match(first, /^📄 I read this bill as: 3 fUSD to “IBEDC”, reference INV-2211, due 5 Dec\.\n\nPaid 3 fUSD to IBEDC electricity \(ref INV-2211\)\.\nWithin your auto-pay limit of 20 fUSD, so I paid it on my own\.\ntx 0x/);
+  // Help hands over a bill to try, built from the owner's own biller and auto-pay limit.
+  assert.match((await reader.handle("help")).text, /\n\n📄 Try it: forward me a bill\. Copy and send this one:\nIBEDC ELECTRICITY: Dear customer, your bill of 10 fUSD is ready\. Ref SAMPLE-1\. Pay by the 5th\.\nSend it twice/);
   // The same bill forwarded again is caught by its reference.
   assert.match((await reader.handle(sms)).text, /\n\nBill “INV-2211” to IBEDC electricity is already paid\./);
 });
@@ -283,7 +285,7 @@ test("pays recurring bills when they are due", async () => {
   const due = (s) => ({ ...s, nextRun: Date.now() - 1000 });
   agentState.set({ schedules: agentState.get().schedules.map(due) });
   const [paid, approval] = await agent.runDueSchedules();
-  assert.match(paid.text, /^Recurring bill #1 \(every 10 minutes\):\nPaid 5 fUSD to Water board \(ref auto-1-\d{12}\)\.\ntx 0x/);
+  assert.match(paid.text, /^Recurring bill #1 \(every 10 minutes\):\nPaid 5 fUSD to Water board \(ref auto-1-\d{12}\)\.\nWithin your auto-pay limit of 20 fUSD, so I paid it on my own\.\ntx 0x/);
   assert.match(approval.text, /^Recurring bill #2 .*\n25 fUSD to IBEDC electricity is above your auto-pay limit/);
   assert.match(approval.link.url, /\/approve\/[0-9a-f]{32}$/);
   assert.ok(agentState.get().schedules.every((s) => s.nextRun > Date.now()));

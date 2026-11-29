@@ -457,7 +457,7 @@ export function createAgent({
     if (amount <= state_.autoPayLimit) {
       try {
         const { hash } = await chain.pay({ biller: biller.address, token: token.address, amount, ref });
-        return { text: `Paid ${f(amount)} to ${biller.name} (ref ${ref}).\ntx ${hash}` };
+        return { text: `Paid ${f(amount)} to ${biller.name} (ref ${ref}).\nWithin your auto-pay limit of ${f(state_.autoPayLimit)}, so I paid it on my own.\ntx ${hash}` };
       } catch (error) {
         if (error instanceof ContractRefusal) return { text: explainRefusal(error, f) };
         throw error;
@@ -481,7 +481,7 @@ export function createAgent({
     });
     return {
       text: [
-        `${f(amount)} to ${biller.name} is above your auto-pay limit of ${f(state_.autoPayLimit)}.`,
+        `${f(amount)} to ${biller.name} is above your auto-pay limit of ${f(state_.autoPayLimit)}, so I won't pay it on my own.`,
         `Approve it within ${requestMinutes} minutes by signing in QoreX with your post-quantum key. Open the link in the QoreX app's browser:`,
       ].join("\n"),
       link: { label: "Approve in QoreX", url: `${publicUrl}/approve/${request.id}` },
@@ -527,6 +527,20 @@ export function createAgent({
     ].join("");
     const reply = await payRequest({ amount: cmd.amount, token: cmd.token, billerQuery: cmd.billerQuery, ref: cmd.ref || null });
     return { ...reply, text: `${read}\n\n${reply.text}` };
+  }
+
+  /** A bill to paste, made from the owner's own first biller and half their auto-pay limit. */
+  async function sampleBillText() {
+    const biller = (await listBillers()).find((b) => b.allowed);
+    if (!biller) return "";
+    const token = await pickToken(null);
+    const { autoPayLimit } = await chain.tokenState(token);
+    const amount = autoPayLimit > 1n ? formatUnits(autoPayLimit / 2n, token.decimals) : sampleAmount(token.symbol);
+    return [
+      "📄 Try it: forward me a bill. Copy and send this one:",
+      `${shortName(biller.name).toUpperCase()}: Dear customer, your bill of ${amount} ${token.symbol} is ready. Ref SAMPLE-1. Pay by the 5th.`,
+      "Send it twice: the second time I'll tell you it is already paid.",
+    ].join("\n");
   }
 
   const recentTry = () => (lastTry && now() - lastTry.at < OFFER_MINUTES * 60_000 ? lastTry : null);
@@ -806,6 +820,10 @@ export function createAgent({
           fundText(created.account),
           "",
           "Then ask me to pay a bill, e.g. “pay 0.5 QOR to electricity”. Send “status” to see your limits.",
+          ...(await (async () => {
+            const sample = parseWithLlm ? await sampleBillText().catch(() => "") : "";
+            return sample ? ["", sample] : [];
+          })()),
           ...(note ? ["", note] : []),
         ].join("\n");
       } else {
@@ -867,7 +885,7 @@ export function createAgent({
         case "fund":
           return { text: fundText(chain.accountAddress) };
         case "help":
-          return { text: help };
+          return { text: parseWithLlm ? `${help}\n\n${await sampleBillText()}` : help };
         case "status":
           return await status();
         case "billers":
