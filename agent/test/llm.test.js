@@ -15,7 +15,13 @@ test("free-form requests become the same commands as typed ones", async () => {
   });
   assert.deepEqual(await parse({ kind: "schedule", amount: "0.5", billerQuery: "rent" }), { kind: "pay_help" }); // no schedule given
   assert.deepEqual(await parse({ kind: "pay", amount: "lots", billerQuery: "rent" }), { kind: "pay_help", billerQuery: "rent" }); // ask how much
-  assert.deepEqual(await parse({ kind: "pay", amount: "5" }), { kind: "pay_help" });
+  assert.deepEqual(await parse({ kind: "pay", amount: "5" }), { kind: "amount_only", amount: "5", token: null }); // a new amount, no biller
+  assert.deepEqual(await parse({ kind: "amount_only", amount: "2", token: "qor" }), { kind: "amount_only", amount: "2", token: "QOR" });
+  assert.deepEqual(await parse({ kind: "pay", amount: "3", token: "naira", billerQuery: "light" }), { kind: "pay", amount: "3", token: "naira", billerQuery: "light", ref: null }); // refused later, never paid in another token
+  assert.deepEqual(await parse({ kind: "bill", amount: "0.8", token: "QOR", billerQuery: "IBEDC", ref: "INV-2211", due: "5 Dec" }), {
+    kind: "bill", amount: "0.8", token: "QOR", billerQuery: "IBEDC", ref: "INV-2211", due: "5 Dec",
+  });
+  assert.deepEqual(await parse({ kind: "bill", billerQuery: "IBEDC" }), { kind: "pay_help", billerQuery: "IBEDC" }); // no amount on the bill
   assert.deepEqual(await parse({ kind: "fund" }), { kind: "fund" });
   assert.deepEqual(await parse({ kind: "schedules" }), { kind: "schedules" });
   assert.deepEqual(await parse({ kind: "confirm" }), { kind: "confirm" });

@@ -29,7 +29,10 @@ test("parses pay commands", () => {
     kind: "pay", amount: "20", token: null, billerQuery: "ibedc", ref: null,
   });
   assert.equal(parseCommand("pay lots to ibedc", DEFAULT_TOKENS).kind, "pay_help");
-  assert.equal(parseCommand("pay 5 fusd", DEFAULT_TOKENS).kind, "pay_help");
+  assert.deepEqual(parseCommand("pay 5 fusd", DEFAULT_TOKENS), { kind: "amount_only", amount: "5", token: "fUSD" }); // who to pay is missing
+  assert.deepEqual(parseCommand("2 QOR then", DEFAULT_TOKENS), { kind: "amount_only", amount: "2", token: "QOR" });
+  assert.deepEqual(parseCommand("make it 1.5", DEFAULT_TOKENS), { kind: "amount_only", amount: "1.5", token: null });
+  assert.deepEqual(parseCommand("pay 2 water", DEFAULT_TOKENS), { kind: "pay", amount: "2", token: null, billerQuery: "water", ref: null });
 });
 
 test("resolves billers on the allowlist only", () => {

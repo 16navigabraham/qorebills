@@ -2,12 +2,13 @@
 // Muse Spark, through Meta's Messages API. The model only proposes a command; agent.js checks
 // it against the allowlist and the on-chain limits, and the contract enforces them again.
 
-const KINDS = ["pay", "schedule", "schedules", "status", "fund", "funded", "confirm", "billers", "history", "cancel", "help", "unknown"];
+const KINDS = ["pay", "bill", "amount_only", "schedule", "schedules", "status", "fund", "funded", "confirm", "billers", "history", "cancel", "help", "unknown"];
 const FIELDS = {
   amount: "Decimal amount, digits only, e.g. 15 or 2.5. Leave it out if the user gave no amount.",
   token: "Token symbol if the user named one",
   billerQuery: "The biller the user means, in their words",
-  ref: "Bill or invoice reference if the user gave one",
+  ref: "Bill or invoice reference if the user gave one (invoice no., meter no., account no.)",
+  due: "For kind \"bill\" only: the due date as written on the bill",
   every:
     'For kind "schedule" only: how often, rewritten in this exact grammar: "[n] minutes|hours|days|weeks|months [on <weekday>|on the <day>] [at HH:MM]", e.g. "month on the 1st", "week on friday at 18:00", "day at 08:00", "2 weeks", "10 minutes". Times are UTC.',
 };
@@ -74,6 +75,8 @@ export function createLlmParser({ apiKey, model, fetchImpl = fetch, attempts = 3
       "You turn a chat message into one command for a bill-payment agent. Always answer by calling the command tool.",
       "Never invent an amount or a biller the user did not state.",
       'kind "pay": a one-off payment. If the user names who to pay but no amount, still use "pay" with billerQuery and no amount.',
+      'kind "bill": the message is a bill, invoice or payment notice the user pasted or forwarded (e.g. an SMS from a utility). Fill amount, token, billerQuery, ref and due from it.',
+      'kind "amount_only": the user only gives a new amount for the payment just discussed ("2 QOR then", "make it 1.5").',
       'kind "schedule": a payment that repeats ("every month", "weekly", "each Friday", "daily"), with "every" filled in.',
       'kind "confirm": the user agrees or asks to repeat the last payment ("yes", "go ahead", "pay another one", "pay again", "it is a new bill").',
       'kind "funded": the user says they have sent or added money ("sent", "I funded it", "done, check").',
@@ -98,13 +101,18 @@ export function createLlmParser({ apiKey, model, fetchImpl = fetch, attempts = 3
       }),
     );
     const kind = KINDS.includes(out.kind) ? out.kind : "unknown";
-    if (kind !== "pay" && kind !== "schedule") return { kind };
     const billerQuery = String(out.billerQuery || "").trim();
     const amount = String(out.amount || "").trim();
+    const token = tokens.find((t) => t.symbol.toLowerCase() === String(out.token || "").toLowerCase())?.symbol || (out.token ? String(out.token) : null);
+    if (kind === "amount_only") return /^\d+(\.\d+)?$/.test(amount) ? { kind, amount, token } : { kind: "pay_help" };
+    if (kind === "bill") {
+      if (!/^\d+(\.\d+)?$/.test(amount) || !billerQuery) return billerQuery ? { kind: "pay_help", billerQuery } : { kind: "pay_help" };
+      return { kind: "bill", amount, token, billerQuery, ref: out.ref ? String(out.ref).trim().slice(0, 60) : null, due: out.due ? String(out.due).trim().slice(0, 40) : null };
+    }
+    if (kind !== "pay" && kind !== "schedule") return { kind };
     // A biller without an amount: the agent asks how much.
     if (!/^\d+(\.\d+)?$/.test(amount)) return billerQuery ? { kind: "pay_help", billerQuery } : { kind: "pay_help" };
-    if (!billerQuery) return { kind: "pay_help" };
-    const token = tokens.find((t) => t.symbol.toLowerCase() === String(out.token || "").toLowerCase())?.symbol || null;
+    if (!billerQuery) return /^\d+(\.\d+)?$/.test(amount) ? { kind: "amount_only", amount, token } : { kind: "pay_help" };
     // The schedule text goes through the same parser as typed commands (schedule.js).
     if (kind === "schedule") return out.every ? { kind: "schedule", amount, token, billerQuery, every: out.every } : { kind: "pay_help" };
     return { kind: "pay", amount, token, billerQuery, ref: out.ref || null };
