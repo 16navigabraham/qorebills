@@ -422,6 +422,7 @@ export function createAgent({
     if (!state_.enabled) return { text: await tokenOffText(token) };
     if (amount === 0n) return refuse("ZeroAmount");
     if (alreadyPaid) {
+      if (cmd.fromBill) return { text: `I already paid this bill to ${biller.name} (ref ${ref}), so I won't pay it twice. ✅` };
       if (cmd.ref && !cmd.newBill) {
         return { text: `Bill “${ref}” to ${biller.name} is already paid. If this is a different bill, add its own reference, e.g. “ref INV-205”.` };
       }
@@ -525,7 +526,7 @@ export function createAgent({
       cmd.due ? `, due ${cmd.due}` : "",
       ".",
     ].join("");
-    const reply = await payRequest({ amount: cmd.amount, token: cmd.token, billerQuery: cmd.billerQuery, ref: cmd.ref || null });
+    const reply = await payRequest({ amount: cmd.amount, token: cmd.token, billerQuery: cmd.billerQuery, ref: cmd.ref || null, fromBill: Boolean(cmd.ref) });
     return { ...reply, text: `${read}\n\n${reply.text}` };
   }
 

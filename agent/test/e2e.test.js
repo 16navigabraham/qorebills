@@ -242,7 +242,7 @@ test("reads a forwarded bill and pays it once", async () => {
   // Help hands over a bill to try, built from the owner's own biller and auto-pay limit.
   assert.match((await reader.handle("help")).text, /\n\n📄 Try it: forward me a bill\. Copy and send this one:\nIBEDC ELECTRICITY: Dear customer, your bill of 10 fUSD is ready\. Ref SAMPLE-1\. Pay by the 5th\.\nSend it twice/);
   // The same bill forwarded again is caught by its reference.
-  assert.match((await reader.handle(sms)).text, /\n\nBill “INV-2211” to IBEDC electricity is already paid\./);
+  assert.match((await reader.handle(sms)).text, /\n\nI already paid this bill to IBEDC electricity \(ref INV-2211\), so I won't pay it twice\. ✅$/);
 });
 
 test("asks for a post-quantum approval above the auto-pay limit, then pays", async () => {
