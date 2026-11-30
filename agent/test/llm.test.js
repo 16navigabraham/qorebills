@@ -22,6 +22,9 @@ test("free-form requests become the same commands as typed ones", async () => {
     kind: "bill", amount: "0.8", token: "QOR", billerQuery: "IBEDC", ref: "INV-2211", due: "5 Dec",
   });
   assert.deepEqual(await parse({ kind: "bill", billerQuery: "IBEDC" }), { kind: "pay_help", billerQuery: "IBEDC" }); // no amount on the bill
+  // Seen live: the model put the meter number into the reference.
+  assert.equal((await parse({ kind: "bill", amount: "0.3", billerQuery: "IBEDC", ref: "INV-2211, meter 4501" })).ref, "INV-2211");
+  assert.equal((await parse({ kind: "bill", amount: "0.3", billerQuery: "IBEDC", ref: "INV-2211 meter 4501" })).ref, "INV-2211");
   assert.deepEqual(await parse({ kind: "fund" }), { kind: "fund" });
   assert.deepEqual(await parse({ kind: "schedules" }), { kind: "schedules" });
   assert.deepEqual(await parse({ kind: "confirm" }), { kind: "confirm" });

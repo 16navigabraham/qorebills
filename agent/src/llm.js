@@ -7,7 +7,7 @@ const FIELDS = {
   amount: "Decimal amount, digits only, e.g. 15 or 2.5. Leave it out if the user gave no amount.",
   token: "Token symbol if the user named one",
   billerQuery: "The biller the user means, in their words",
-  ref: "Bill or invoice reference if the user gave one (invoice no., meter no., account no.)",
+  ref: "The bill's own reference if there is one, as a single code, e.g. INV-2211. Not the meter or account number.",
   due: "For kind \"bill\" only: the due date as written on the bill",
   every:
     'For kind "schedule" only: how often, rewritten in this exact grammar: "[n] minutes|hours|days|weeks|months [on <weekday>|on the <day>] [at HH:MM]", e.g. "month on the 1st", "week on friday at 18:00", "day at 08:00", "2 weeks", "10 minutes". Times are UTC.',
@@ -33,6 +33,9 @@ const API_URL = "https://api.meta.ai/v1/messages"; // same request shape as Anth
 const RETRY_STATUS = new Set([429, 500, 502, 503, 504, 529]);
 
 export class LlmUnavailable extends Error {}
+
+/** One reference code: “INV-2211, meter 4501” becomes “INV-2211”. */
+const oneRef = (ref) => String(ref).split(/[,;]|\s+(?:meter|account|acct)\b/i)[0].trim().slice(0, 60) || null;
 
 /** The command in Meta's answer: the tool call, else a bare JSON object in the text. */
 function readAnswer(data) {
@@ -107,7 +110,7 @@ export function createLlmParser({ apiKey, model, fetchImpl = fetch, attempts = 3
     if (kind === "amount_only") return /^\d+(\.\d+)?$/.test(amount) ? { kind, amount, token } : { kind: "pay_help" };
     if (kind === "bill") {
       if (!/^\d+(\.\d+)?$/.test(amount) || !billerQuery) return billerQuery ? { kind: "pay_help", billerQuery } : { kind: "pay_help" };
-      return { kind: "bill", amount, token, billerQuery, ref: out.ref ? String(out.ref).trim().slice(0, 60) : null, due: out.due ? String(out.due).trim().slice(0, 40) : null };
+      return { kind: "bill", amount, token, billerQuery, ref: out.ref ? oneRef(out.ref) : null, due: out.due ? String(out.due).trim().slice(0, 40) : null };
     }
     if (kind !== "pay" && kind !== "schedule") return { kind };
     // A biller without an amount: the agent asks how much.
@@ -115,6 +118,6 @@ export function createLlmParser({ apiKey, model, fetchImpl = fetch, attempts = 3
     if (!billerQuery) return /^\d+(\.\d+)?$/.test(amount) ? { kind: "amount_only", amount, token } : { kind: "pay_help" };
     // The schedule text goes through the same parser as typed commands (schedule.js).
     if (kind === "schedule") return out.every ? { kind: "schedule", amount, token, billerQuery, every: out.every } : { kind: "pay_help" };
-    return { kind: "pay", amount, token, billerQuery, ref: out.ref || null };
+    return { kind: "pay", amount, token, billerQuery, ref: out.ref ? oneRef(out.ref) : null };
   };
 }
